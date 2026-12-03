@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <title>Eclips | Deploy contracts</title>
+  <style>/* BUILD:STYLES */</style>
+</head>
+<body>
+  <main>
+    <nav><a href="contract.html">Review Solidity source</a></nav>
+    <p class="kicker">CHAIN 421614 / ARBITRUM SEPOLIA</p>
+    <h1>Deploy contracts</h1>
+    <p>Deploy the token, faucet, factory, and first five markets in one transaction. Use a wallet with Arbitrum Sepolia ETH. No worker or second wallet is needed.</p>
+    <section class="card" aria-labelledby="settings">
+      <h2 id="settings">Deployment settings</h2>
+      <label for="wallets">Wallet provider</label>
+      <select id="wallets" class="button" aria-describedby="wallet-note"><option value="default">Browser wallet</option></select>
+      <p id="wallet-note">MetaMask or another EIP-1193 wallet. Open this page in a regular tab if no provider is available.</p>
+      <div class="actions">
+        <button id="connect">Connect wallet</button><button id="disconnect" disabled>Disconnect</button>
+        <button id="network">Add Network</button>
+      </div>
+      <div class="actions"><button id="deploy" class="primary" disabled>Deploy Contracts</button></div>
+      <p id="status" class="notice" role="status">Connect your wallet to continue.</p>
+      <p id="transaction" hidden><a id="transaction-link" target="_blank" rel="noreferrer">View deployment transaction</a></p>
+      <details>
+        <summary>Recover a deployment by transaction hash</summary>
+        <label for="resume-hash">Transaction hash from this version of the deployer</label>
+        <input id="resume-hash" placeholder="0x…" spellcheck="false" autocomplete="off">
+        <div class="actions"><button id="resume" disabled>Check transaction</button></div>
+      </details>
+    </section>
+    <section class="card code-values" aria-labelledby="addresses">
+      <h2 id="addresses">Deployment addresses</h2>
+      <p id="results-note">Addresses appear when the deployment confirms.</p>
+      <ul id="results"></ul>
+      <div class="actions">
+        <button id="copy-results" hidden>Copy deployment summary</button>
+      </div>
+      <p id="copy-results-status" role="status"></p>
+    </section>
+    <p class="muted">After deployment, set <code>NEXT_PUBLIC_FACTORY_ADDRESS</code> in the dApp. Five new questions rotate at each UTC midnight; any wallet can activate that day's markets in one transaction.</p>
+  </main>
+  <script>/* BUILD:ETHERS */</script>
+  <script>
+    "use strict";
+    const artifacts = /* BUILD:ARTIFACTS */;
+    const { BrowserProvider, Contract, ContractFactory, getAddress } = window.ethers;
+    const chainId = "0x66eee";
+    const rpc = "https://sepolia-rollup.arbitrum.io/rpc";
+    const explorer = "https://sepolia.arbiscan.io";
+    const bookAddress = "0xC0F4e00E531a2B086492Ae3DCC1515038307196b";
+    const element = (id) => document.getElementById(id);
+    const status = (message) => { element("status").textContent = message; };
+    const available = new Map();
+    let account, provider, sender, activeProvider, state, busy = false;
+    function render() {
+      element("connect").disabled = busy || Boolean(account);
+      element("disconnect").disabled = busy || !account;
+      element("network").disabled = busy;
+      element("wallets").disabled = busy || Boolean(account);
+      element("deploy").disabled = busy || !account || Boolean(state?.market);
+      element("resume").disabled = busy || !account || Boolean(state?.market);
+      element("deploy").textContent = state?.hash ? "Check deployment" : "Deploy Contracts";
+    }
+    window.addEventListener("eip6963:announceProvider", ({ detail }) => {
+      if (!detail?.info?.uuid || typeof detail?.provider?.request !== "function" || available.has(detail.info.uuid)) return;
+      available.set(detail.info.uuid, detail.provider);
+      const option = document.createElement("option");
+      option.value = detail.info.uuid;
+      option.textContent = detail.info.name;
+      element("wallets").append(option);
+    });
+    window.dispatchEvent(new Event("eip6963:requestProvider"));
+    function selectedWallet() { return activeProvider ?? available.get(element("wallets").value) ?? window.ethereum; }
+    function resetWallet() {
+      account = undefined; provider = undefined; sender = undefined;
+      activeProvider?.removeListener?.("accountsChanged", resetWallet);
+      activeProvider?.removeListener?.("chainChanged", resetWallet);
+      activeProvider = undefined;
+      status("Wallet session cleared. Reconnect to continue.");
+      render();
+    }
+    async function network() {
+      const wallet = selectedWallet();
+      if (!wallet) throw new Error("No browser wallet provider found.");
+      if (await wallet.request({ method: "eth_chainId" }) === chainId) return;
+      try { await wallet.request({ method: "wallet_switchEthereumChain", params: [{ chainId }] }); }
+      catch (error) {
+        if (error.code !== 4902 && error.data?.originalError?.code !== 4902) throw error;
+        await wallet.request({ method: "wallet_addEthereumChain", params: [{
+          chainId, chainName: "Arbitrum Sepolia", nativeCurrency: { name: "Sepolia Ether", symbol: "ETH", decimals: 18 },
+          rpcUrls: [rpc], blockExplorerUrls: [explorer],
+        }] });
+        if (await wallet.request({ method: "eth_chainId" }) !== chainId) {
+          await wallet.request({ method: "wallet_switchEthereumChain", params: [{ chainId }] });
+        }
+      }
+    }
+    function result(name, value) {
+      const item = document.createElement("li");
+      const label = document.createElement("strong");
+      label.textContent = name;
+      const code = document.createElement("code");
+      const link = document.createElement("a");
+      link.href = `${explorer}/address/${value}`;
+      link.target = "_blank";
+      link.rel = "noreferrer";
+      link.textContent = value;
+      code.append(link);
+      const copy = document.createElement("button");
+      copy.textContent = "Copy Address";
+      copy.addEventListener("click", async () => {
+        try { await navigator.clipboard.writeText(value); copy.textContent = "Copied"; }
+        catch {
+          const range = document.createRange();
+          range.selectNodeContents(code);
+          const selection = window.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+          status("Address selected. Use your device’s copy command.");
+        }
+      });
+      item.append(label, code, copy);
+      element("results").append(item);
+    }
+    element("copy-results").addEventListener("click", async () => {
+      if (!state?.market) return;
+      const text = [
+        "Network: Arbitrum Sepolia (421614)",
+        `Factory: ${state.factory}`,
+        `Market implementation: ${state.market}`,
+        `Faucet: ${state.faucet}`,
+        `tUSDC: ${state.token}`,
+      ].join("\n");
+      const message = element("copy-results-status");
+      try {
+        await navigator.clipboard.writeText(text);
+        message.textContent = "Deployment summary copied.";
+      } catch {
+        message.textContent = "Clipboard unavailable. Use the individual address buttons.";
+      }
+    });
+    async function verifyWallet(owner) {
+      const wallet = activeProvider;
+      const signer = sender;
+      if (!wallet || !signer || account !== owner) throw new Error("Wallet or network changed. Reconnect to resume.");
+      const accounts = await wallet.request({ method: "eth_accounts" });
+      if (await wallet.request({ method: "eth_chainId" }) !== chainId ||
+        activeProvider !== wallet || sender !== signer || account !== owner) throw new Error("Wallet or network changed. Reconnect to resume.");
+      if (!accounts.length || getAddress(accounts[0]) !== owner) throw new Error("The deployer account is no longer selected.");
+      return signer;
+    }
+    function showTransaction(hash) {
+      element("transaction").hidden = false;
+      element("transaction-link").href = `${explorer}/tx/${hash}`;
+      element("resume-hash").value = hash;
+    }
+    async function inspectDeployment(hash, expectedData, wait) {
+      showTransaction(hash);
+      const chain = provider;
+      const owner = account;
+      status("Checking the transaction on Arbitrum Sepolia…");
+      const receipts = wait ? 24 : 1;
+      let receipt;
+      for (let i = 0; i < receipts; i++) {
+        if (provider !== chain || account !== owner) throw new Error("Wallet or network changed. Reconnect to check the transaction.");
+        receipt = await chain.getTransactionReceipt(hash);
+        if (receipt) break;
+        if (i + 1 < receipts) await new Promise((resolve) => setTimeout(resolve, 2500));
+      }
+      if (!receipt) throw new Error("No receipt yet. Check your wallet activity or the explorer, then retry with the same hash.");
+      const transaction = await chain.getTransaction(hash);
+      if (receipt.to !== null || getAddress(receipt.from) !== owner || transaction?.data.toLowerCase() !== expectedData.toLowerCase()) {
+        throw new Error("This transaction is not a matching deployment from the connected wallet.");
+      }
+      if (receipt.status !== 1 || !receipt.contractAddress) {
+        if (state?.hash === hash) state = undefined;
+        throw new Error("Deployment reverted on-chain. Check the transaction in the explorer before trying again.");
+      }
+      const address = getAddress(receipt.contractAddress);
+      const factory = new Contract(address, artifacts.MarketFactory.abi, chain);
+      const [factoryOwner, token, faucet, market] = await Promise.all([factory.owner(), factory.token(), factory.faucet(), factory.implementation()]);
+      if (getAddress(factoryOwner) !== owner) throw new Error("Factory ownership could not be verified.");
+      const codes = await Promise.all([address, token, faucet, market].map((target) => chain.getCode(target)));
+      if (codes.some((code) => code === "0x")) throw new Error("Arbitrum RPC has not returned all four contracts. Check the same transaction again.");
+      state = { owner, hash, factory: address, token, faucet, market };
+      result("Factory / NEXT_PUBLIC_FACTORY_ADDRESS", address);
+      result("tUSDC token", token);
+      result("Faucet", faucet);
+      result("Market implementation / template for daily clones", market);
+      element("copy-results").hidden = false;
+      element("results-note").textContent = "Deployment verified. Copy the factory address to configure the app.";
+      status("Deployment complete.");
+    }
+    async function command(action) {
+      busy = true;
+      render();
+      try { await action(); }
+      catch (error) {
+        const code = error.info?.error?.code ?? error.code;
+        const reason = code === 4001 || error.code === "ACTION_REJECTED" ? "Request rejected in the wallet."
+          : error.code === "INSUFFICIENT_FUNDS" ? "Insufficient Arbitrum Sepolia ETH for gas."
+          : error.info?.error?.message ?? error.shortMessage ?? error.message ?? "Wallet request failed.";
+        status(String(reason).slice(0, 360));
+      }
+      finally { busy = false; render(); }
+    }
+    element("network").addEventListener("click", () => command(async () => {
+      await network(); status("Arbitrum Sepolia is available in your wallet.");
+    }));
+    element("disconnect").addEventListener("click", resetWallet);
+    element("connect").addEventListener("click", () => command(async () => {
+      const wallet = selectedWallet();
+      if (!wallet) throw new Error("No browser wallet found. Open this page with an installed wallet.");
+      await wallet.request({ method: "eth_requestAccounts" });
+      await network();
+      provider = new BrowserProvider(wallet);
+      sender = await provider.getSigner();
+      account = getAddress(await sender.getAddress());
+      activeProvider = wallet;
+      wallet.on?.("accountsChanged", resetWallet);
+      wallet.on?.("chainChanged", resetWallet);
+      status(`Connected on Arbitrum Sepolia: ${account}`);
+    }));
+    async function deploymentRequest(owner) {
+      const { abi, bytecode } = artifacts.MarketFactory;
+      return new ContractFactory(abi, bytecode).getDeployTransaction(owner);
+    }
+    element("resume").addEventListener("click", () => command(async () => {
+      const hash = element("resume-hash").value.trim();
+      if (!/^0x[0-9a-f]{64}$/i.test(hash)) throw new Error("Enter a valid deployment transaction hash.");
+      const owner = account;
+      await verifyWallet(owner);
+      await inspectDeployment(hash, (await deploymentRequest(owner)).data, false);
+    }));
+    element("deploy").addEventListener("click", () => command(async () => {
+      const owner = account;
+      const signer = await verifyWallet(owner);
+      const request = await deploymentRequest(owner);
+      if (state?.hash) {
+        if (state.owner !== owner) throw new Error("Reconnect the original deployer before resuming.");
+        await inspectDeployment(state.hash, request.data, true);
+        return;
+      }
+      status("Checking CoFHE and the wallet's test ETH balance…");
+      const book = new Contract(bookAddress, ["function getTm(uint256) view returns (address)"], provider);
+      if (await provider.getCode(await book.getTm(1)) === "0x") throw new Error("CoFHE task manager is unavailable on this RPC.");
+      if (await provider.getBalance(owner) === 0n) throw new Error("The deployer needs Arbitrum Sepolia ETH for gas.");
+      status("Estimating deployment gas on Arbitrum Sepolia…");
+      const gas = await signer.estimateGas(request);
+      status("Confirm the deployment transaction in your wallet.");
+      const currentSigner = await verifyWallet(owner);
+      if (currentSigner !== signer) throw new Error("The wallet session changed. Reconnect and retry.");
+      const hash = await currentSigner.sendUncheckedTransaction({ ...request, chainId: BigInt(chainId), gasLimit: gas * 120n / 100n });
+      state = { owner, hash };
+      await inspectDeployment(hash, request.data, true);
+    }));
+    render();
+  </script>
+</body>
+</html>

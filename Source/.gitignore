@@ -1,0 +1,16 @@
+node_modules/
+.next/
+out/
+.worker-build/
+artifacts/
+cache/
+.env*
+!.env.example
+.dev.vars*
+!.dev.vars.example
+*.tsbuildinfo
+next-env.d.ts
+.wrangler/
+public/deploy.html
+public/contract.html
+owner-tools/

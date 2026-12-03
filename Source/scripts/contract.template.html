@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <title>Eclips | Solidity source</title>
+  <style>/* BUILD:STYLES */</style>
+  <style>/* BUILD:PRISM_CSS */</style>
+</head>
+<body>
+  <main>
+    <nav><a href="deploy.html">Back to contract deployment</a></nav>
+    <p class="kicker">TECHNICAL REFERENCE</p>
+    <h1>Solidity source</h1>
+    <p>Four application contracts and the on-chain question catalog. Imported dependencies are pinned in the source package.</p>
+    <p id="copy-status" class="notice" role="status"></p>
+    <!-- BUILD:SOURCES -->
+    <p><a href="https://docs.fhenix.io/" rel="noreferrer">Fhenix documentation</a></p>
+  </main>
+  <script>/* BUILD:PRISM */</script>
+  <script>
+    document.querySelectorAll("[data-copy]").forEach((button) => button.addEventListener("click", async () => {
+      const code = document.getElementById(button.dataset.copy);
+      const status = document.getElementById("copy-status");
+      try {
+        await navigator.clipboard.writeText(code.textContent);
+        button.textContent = "Copied";
+        status.textContent = button.dataset.copy + ".sol copied.";
+      } catch {
+        const selection = window.getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(code);
+        selection.removeAllRanges();
+        selection.addRange(range);
+        status.textContent = "Source selected. Use your device’s copy command.";
+      }
+    }));
+  </script>
+</body>
+</html>
